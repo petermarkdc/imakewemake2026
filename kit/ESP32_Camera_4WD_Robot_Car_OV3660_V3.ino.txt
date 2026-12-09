@@ -1,4 +1,3 @@
-
 #include "esp_camera.h"
 #include <WiFi.h>
 
@@ -6,8 +5,8 @@
 //#define CAMERA_MODEL_WROVER_KIT
 //#define CAMERA_MODEL_M5STACK_PSRAM
 #define CAMERA_MODEL_AI_THINKER
-const char* ssid1 = "ESP32-CAM Robot";
-const char* password1 = "";
+const char* ssid1 = "mangdonalds";
+const char* password1 = "jollibee";
 
 extern void robot_stop();
 extern void robot_setup();
@@ -27,7 +26,7 @@ extern void robot_setup();
 #define Y6_GPIO_NUM      36
 #define Y5_GPIO_NUM      19
 #define Y4_GPIO_NUM      18
-#define Y3_GPIO_NUM       5 
+#define Y3_GPIO_NUM       5
 #define Y2_GPIO_NUM       4
 #define VSYNC_GPIO_NUM   25
 #define HREF_GPIO_NUM    23
@@ -56,8 +55,8 @@ extern void robot_setup();
 #else
 #error "Camera model not selected"
 #endif
-extern int gpLed =  4; // Light
-extern String WiFiAddr ="";
+int gpLed = 4;          // Light (used by app_httpd.cpp via extern)
+String WiFiAddr = "";
 
 void startCameraServer();
 
@@ -65,11 +64,18 @@ void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
   Serial.println();
-  robot_setup();
+
   pinMode(gpLed, OUTPUT); //Light
   digitalWrite(gpLed, LOW);
 
-  camera_config_t config;
+  // Diagnostics: tells you immediately if the board settings are wrong
+  Serial.printf("PSRAM found: %s (%u bytes)\n",
+                psramFound() ? "YES" : "NO", (unsigned)ESP.getPsramSize());
+
+  // FIX 1: zero-initialise the struct. Newer esp32 cores added fields
+  // (fb_location, grab_mode, sccb_i2c_port). Left uninitialised they hold
+  // random stack values, which can make the camera fail on one PC and work on another.
+  camera_config_t config = {};
   config.ledc_channel = LEDC_CHANNEL_0;
   config.ledc_timer = LEDC_TIMER_0;
   config.pin_d0 = Y2_GPIO_NUM;
@@ -90,48 +96,43 @@ void setup() {
   config.pin_reset = RESET_GPIO_NUM;
   config.xclk_freq_hz = 20000000;
   config.pixel_format = PIXFORMAT_JPEG;
-  //init with high specs to pre-allocate larger buffers
+
+  // FIX 2: set frame-buffer location and grab mode explicitly
   if(psramFound()){
-    config.frame_size = FRAMESIZE_UXGA;
+    config.frame_size = FRAMESIZE_SVGA;   // you switch to QVGA below anyway
     config.jpeg_quality = 10;
     config.fb_count = 2;
+    config.fb_location = CAMERA_FB_IN_PSRAM;
+    config.grab_mode = CAMERA_GRAB_LATEST;
   } else {
-    config.frame_size = FRAMESIZE_SVGA;
+    config.frame_size = FRAMESIZE_QVGA;
     config.jpeg_quality = 12;
     config.fb_count = 1;
+    config.fb_location = CAMERA_FB_IN_DRAM;
+    config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   }
 
-  // camera init
+  // camera init (before the motor PWM is set up, so the two can't clash)
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
-    Serial.printf("Camera init failed with error 0x%x", err);
+    Serial.printf("Camera init failed with error 0x%x (%s)\n", err, esp_err_to_name(err));
+    robot_setup();   // still make sure the motors are held stopped
     return;
   }
+  Serial.println("Camera init OK");
+
+  // FIX 3: motor PWM set up after the camera has claimed its LEDC timer/channel
+  robot_setup();
 
   //drop down frame size for higher initial frame rate
   sensor_t * s = esp_camera_sensor_get();
+  Serial.printf("Sensor PID: 0x%x\n", s->id.PID);
   s->set_framesize(s, FRAMESIZE_QVGA);  // 320x240 for better WiFi performance
-  
+
   // Set camera rotation 180 degrees
   s->set_hmirror(s, 0);  // Horizontal mirror
   s->set_vflip(s, 1);    // Vertical flip
 
-  // WiFi.begin(ssid, password);
-
-  // while (WiFi.status() != WL_CONNECTED) {
-  //   delay(500);
-  //   Serial.print(".");
-  // }
-  // Serial.println("");
-  // Serial.println("WiFi connected");
-
-  // startCameraServer();
-
-  // Serial.print("Camera Ready! Use 'http://");
-  // Serial.print(WiFi.localIP());
-  // WiFiAddr = WiFi.localIP().toString();
-  // Serial.println("' to connect");
-  
   WiFi.softAP(ssid1, password1);
   IPAddress myIP = WiFi.softAPIP();
   Serial.print("AP IP address: ");
@@ -146,9 +147,9 @@ void setup() {
 
 }
 
-void loop() 
+void loop()
 {
-  
+
 // put your main code here, to run repeatedly:
 
 }
